@@ -1412,10 +1412,15 @@ $('#dlg').addEventListener('close',()=>{if(dlgOn){dlgOn=false;skipPop=true;histo
 
 const ROOTS=['data','chars']; /* 「ギャラリー」を足すときはここに追加 */
 const lastTab=()=>{try{const t=localStorage.getItem('sm_tab');return ROOTS.includes(t)?t:'data'}catch(e){return'data'}};
+let rdSeen=null;
 function render(){
   fnHide();
   if(S.workId&&ROOTS.includes(S.tab))try{localStorage.setItem('sm_tab',S.tab)}catch(e){}
   view();renderTabs();sync();
+  /* 詳細(キャラ・メモ・ノートなど)を開いた/編集との切り替え時は、一覧のスクロール位置を引き継がず一番上から表示する */
+  const rk=S.rd?S.rd+'|'+(S.ed?1:0):null;
+  if(rk&&rk!==rdSeen)scrollTo({top:0,left:0,behavior:'instant'});
+  rdSeen=rk;
   paintOff();
   fabUpdate();setTimeout(fabUpdate,700); /* チェックシートなど後から読み込まれる部分も拾う */
 }
