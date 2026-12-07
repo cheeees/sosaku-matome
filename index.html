@@ -1441,7 +1441,7 @@ function qHtml(q){
   return hit.concat(mh).join('')||'<div class="empty">見つかりませんでした</div>';
 }
 const qOk=q=>{const ts=norm(q).split(/\s+/).filter(Boolean);return h=>ts.every(t=>h.includes(t))};
-const searchBox=ph=>`<div style="flex:1;min-width:0"><input id="q" placeholder="${ph}" value="${esc(S.q)}" oninput="qGo(this.value)" oncompositionend="qGo(this.value)" onfocus="qSug()" onblur="qBlur()"><div id="qs" class="tsg"></div></div>`;
+const searchBox=ph=>`<div style="flex:1;min-width:0"><input id="q" placeholder="${ph}" value="${esc(S.q)}" oninput="qGo(this.value)" oncompositionupdate="qSug()" oncompositionend="qGo(this.value)" onfocus="qSug()" onclick="qSug()" onblur="qBlur()"><div id="qs" class="tsg"></div></div>`;
 function qBody(){
   if(S.tab=='gal')return galBody();
   if(S.workId&&S.tab=='data'){const w=S.works.find(x=>x.id==S.workId);if(w)return dataBody(w)}
@@ -1767,12 +1767,16 @@ function icDlg(){
   icPaint();
 }
 const chipH=(t,fn)=>`<button class="btn sub chip" data-t="${esc(t)}" onmousedown="event.preventDefault()" onclick="${fn}(this.dataset.t)">#${esc(t)}</button>`;
-const TOKEN=/[^\s,、]*$/;
+const sugChipH=(t,fn,pre)=>`<button class="btn sub chip" data-t="${esc(t)}" onmousedown="event.preventDefault()" onclick="${fn}(this.dataset.t)">${pre?`<span class="mut" style="font-size:11px;margin-right:4px">${pre}</span>`:''}${esc(t)}</button>`;
+/* スマホ: 候補を押した瞬間に入力欄のblurが走っても、候補を消さない(押した時刻を覚えておく) */
+let sugTap=0;
+['pointerdown','touchstart'].forEach(ev=>document.addEventListener(ev,e=>{sugTap=(e.target.closest&&e.target.closest('#qs,#gtsg,#tsg'))?Date.now():0},{capture:true,passive:true}));
+const TOKEN=/[^\s,、，]*$/;
 function tagSug(){
   const i=$('#etg'),b=$('#tsg');if(!i||!b)return;
-  const v=i.value,part=TOKEN.exec(v)[0].replace(/^#/,'').toLowerCase();
-  const done=new Set(v.slice(0,v.length-TOKEN.exec(v)[0].length).split(/[\s,、]+/).map(t=>t.replace(/^#/,'')).filter(Boolean));
-  const tags=[...new Set(S.chars.filter(c=>c.workId==S.workId).flatMap(c=>c.tags||[]))].filter(t=>!done.has(t)&&t.toLowerCase().includes(part)).slice(0,14);
+  const v=i.value,part=norm(TOKEN.exec(v)[0].replace(/^[#＃]/,''));
+  const done=new Set(v.slice(0,v.length-TOKEN.exec(v)[0].length).split(/[\s,、，]+/).map(t=>t.replace(/^[#＃]/,'')).filter(Boolean));
+  const tags=[...new Set(S.chars.filter(c=>c.workId==S.workId).flatMap(c=>c.tags||[]))].filter(t=>!done.has(t)&&norm(t).includes(part)).slice(0,14);
   b.innerHTML=tags.map(t=>chipH(t,'tagPick')).join('');
 }
 function tagPick(t){
@@ -1783,9 +1787,20 @@ function tagPick(t){
 function qSug(){
   const b=$('#qs'),i=$('#q');if(!b||!i)return;
   if(S.tab=='gal'){
-    const q=i.value.trim().toLowerCase().replace(/^[#＃]/,''),wk=galWk();
-    const set=new Set(S.gal.filter(g=>!gIsF(g)&&galWkOk(g,wk)).flatMap(g=>g.tags||[]));
-    b.innerHTML=[...set].filter(t=>t.toLowerCase().includes(q)&&t.toLowerCase()!=q).slice(0,14).map(t=>chipH(t,'qPick')).join('');
+    /* いま打っている最後の語に合わせて、キャラ名・作品名・タグの候補を出す(#から始めたらタグだけ) */
+    const tok=TOKEN.exec(i.value)[0],tagOnly=/^[#＃]/.test(tok),q=norm(tok.replace(/^[#＃]/,'')),wk=galWk();
+    const items=S.gal.filter(g=>!gIsF(g)&&galWkOk(g,wk));
+    const m=s=>norm(s).includes(q),ne=s=>norm(s)!=q;
+    const tags=[...new Set(items.flatMap(g=>g.tags||[]))].filter(t=>m(t)&&ne(t));
+    let h='';
+    if(q&&!tagOnly){
+      const cid=new Set(items.flatMap(g=>g.chars||[])),wid=new Set(items.map(g=>g.workId).filter(Boolean));
+      const cs=S.chars.filter(c=>cid.has(c.id)&&(m(c.name)||m(c.ruby||''))&&ne(c.name)).slice(0,6);
+      const ws=S.works.filter(w=>wid.has(w.id)&&m(w.title)&&ne(w.title)).slice(0,4);
+      h=cs.map(c=>sugChipH(c.name,'qSugPick','キャラ')).join('')+ws.map(w=>sugChipH(w.title,'qSugPick','作品')).join('');
+      h+=tags.slice(0,Math.max(4,14-cs.length-ws.length)).map(t=>chipH(t,'qSugPick')).join('');
+    }else h=tags.slice(0,14).map(t=>chipH(t,'qSugPick')).join('');
+    b.innerHTML=h;
     return;
   }
   if(S.workId&&S.tab=='data'){b.innerHTML='';return}
@@ -1801,7 +1816,9 @@ function qGo(v){
   fnHide();b.innerHTML=qBody();hydrate(b);qSug();
 }
 function qPick(t){qGo(t)}
-function qBlur(){setTimeout(()=>{const b=$('#qs'),i=$('#q');if(b&&i&&document.activeElement!=i)b.innerHTML=''},200)}
+/* 検索欄の候補を押したとき: 打っている最後の語だけを置き換える(前の語は残す) */
+function qSugPick(t){const i=$('#q'),v=i?i.value:S.q,k=TOKEN.exec(v)[0];qGo(v.slice(0,v.length-k.length)+t)}
+function qBlur(){setTimeout(()=>{const b=$('#qs'),i=$('#q');if(Date.now()-sugTap<800)return;if(b&&i&&document.activeElement!=i)b.innerHTML=''},250)}
 const closedSet=()=>{try{return new Set(JSON.parse(localStorage.getItem('sm_closed')||'[]'))}catch(e){return new Set()}};
 function toggleCat(id){
   const s=closedSet();s.has(id)?s.delete(id):s.add(id);
@@ -3500,23 +3517,23 @@ function galPick(){
 const galHere=()=>S.gal.filter(g=>!gIsF(g)&&par(g)==(S.nf||null));
 /* フォルダの中(サブフォルダ含む)にある、作品の絞り込み・種類に合う作品の数 */
 const galSubN=(id,wk,ty)=>{const ids=gsub(id);return S.gal.filter(g=>!gIsF(g)&&ids.has(par(g))&&galWkOk(g,wk)&&(ty=='all'||g.type==ty)).length};
-/* ギャラリーの検索: タイトル・タグ・紐づけたキャラ(名前・ふりがな)。#を付けてもOK、空白区切りは全部含むものだけ */
-const GK=[g=>g.title,g=>(g.tags||[]).join(' '),g=>(g.chars||[]).map(i=>{const c=S.chars.find(x=>x.id==i);return c?c.name+' '+(c.ruby||''):''}).join(' ')];
+/* ギャラリーの検索: タイトル・タグ・作品名・紐づけたキャラ(名前・ふりがな)。#を付けてもOK、空白区切りは全部含むものだけ */
+const GK=[g=>g.title,g=>(g.tags||[]).join(' '),g=>{const w=S.works.find(x=>x.id==g.workId);return w?w.title:''},g=>(g.chars||[]).map(i=>{const c=S.chars.find(x=>x.id==i);return c?c.name+' '+(c.ruby||''):''}).join(' ')];
 const galQOk=q=>{const ts=norm(q).split(/\s+/).map(t=>t.replace(/^#/,'')).filter(Boolean);return g=>{const h=hay(g,GK);return ts.every(t=>h.includes(t))}};
 const tagParse=v=>[...new Set(String(v||'').split(/[\s　,、，]+/).map(t=>t.replace(/^[#＃]/,'')).filter(Boolean))];
 function galTags(){const m=new Map();S.gal.forEach(g=>(g.tags||[]).forEach(t=>m.set(t,(m.get(t)||0)+1)));return [...m.entries()].sort((a,b)=>b[1]-a[1]).map(e=>e[0])}
 function galTagSug(){
   const i=$('#gtg'),b=$('#gtsg');if(!i||!b)return;
-  const v=i.value,tok=TOKEN.exec(v)[0],part=tok.replace(/^[#＃]/,'').toLowerCase();
+  const v=i.value,tok=TOKEN.exec(v)[0],part=norm(tok.replace(/^[#＃]/,''));
   const done=new Set(tagParse(v.slice(0,v.length-tok.length)));
-  b.innerHTML=galTags().filter(t=>!done.has(t)&&t.toLowerCase().includes(part)).slice(0,14).map(t=>chipH(t,'galTagPick')).join('');
+  b.innerHTML=galTags().filter(t=>!done.has(t)&&norm(t).includes(part)).slice(0,14).map(t=>chipH(t,'galTagPick')).join('');
 }
 function galTagPick(t){
   const i=$('#gtg');if(!i)return;
   const v=i.value;i.value=v.slice(0,v.length-TOKEN.exec(v)[0].length)+t+' ';
   i.focus();i.setSelectionRange(i.value.length,i.value.length);galTagSug();
 }
-const galTagIn=tags=>`<label for="gtg">タグ(空白かカンマ区切り)</label><input id="gtg" value="${esc((tags||[]).join(' '))}" oninput="galTagSug()" onfocus="galTagSug()" autocomplete="off"><div id="gtsg" class="tsg"></div>`;
+const galTagIn=tags=>`<label for="gtg">タグ(空白かカンマ区切り)</label><div id="gtsg" class="tsg"></div><input id="gtg" value="${esc((tags||[]).join(' '))}" oninput="galTagSug()" oncompositionupdate="galTagSug()" oncompositionend="galTagSug()" onfocus="galTagSug()" onclick="galTagSug()" autocomplete="off">`;
 /* 作品を開いたときのタグ: 押すと、そのタグでギャラリーを検索する */
 const galTagChips=x=>(x.tags||[]).length?`<div class="tsg" style="margin:0 0 10px">${x.tags.map(t=>chipH(t,'galTagGo')).join('')}</div>`:'';
 function galTagGo(t){navTo(()=>{S.tab='gal';S.nf=null;S.rd=null;S.ed=null;S.gch=null;S.q=t})}
@@ -3784,7 +3801,7 @@ function galView(){
   if(S.rd){const x=S.gal.find(g=>g.id==S.rd&&!gIsF(g));if(x){if(x.type!='novel'){S.ed=null;return galShow(x)}return S.ed==x.id?editView(galW(x),x):galRead(x)}S.rd=S.ed=null}
   const top=S.nf?`<div class="bar"><button class="ic bk" aria-label="上へ" onclick="upGF()">${ico(P_BACK)}</button><b>${esc(gpath(S.nf))}</b></div>`:'';
   const app=$('#app');
-  app.innerHTML=`${top}<div class="bar">${searchBox('タイトル・タグ・キャラで探す')}</div><div id="qbody">${galBody()}</div>`;
+  app.innerHTML=`${top}<div class="bar">${searchBox('タイトル・タグ・キャラ・作品で探す')}</div><div id="qbody">${galBody()}</div>`;
   hydrate(app);
 }
 /* 一覧の本体(検索欄の下)。検索の入力中はここだけ差し替える */
