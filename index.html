@@ -1794,7 +1794,7 @@ function qSug(){
     const tags=[...new Set(items.flatMap(g=>g.tags||[]))].filter(t=>m(t)&&ne(t));
     let h='';
     if(q&&!tagOnly){
-      const cid=new Set(items.flatMap(g=>g.chars||[])),wid=new Set(items.map(g=>g.workId).filter(Boolean));
+      const cid=new Set(items.flatMap(g=>g.chars||[])),wid=new Set(items.flatMap(g=>wids(g)));
       const cs=S.chars.filter(c=>cid.has(c.id)&&(m(c.name)||m(c.ruby||''))&&ne(c.name)).slice(0,6);
       const ws=S.works.filter(w=>wid.has(w.id)&&m(w.title)&&ne(w.title)).slice(0,4);
       h=cs.map(c=>sugChipH(c.name,'qSugPick','キャラ')).join('')+ws.map(w=>sugChipH(w.title,'qSugPick','作品')).join('');
@@ -2878,7 +2878,7 @@ function galPickDlg(){
 function galPickList(){
   const b=$('#gpl');if(!b)return;
   const w=$('#gpw').value,q=norm($('#gpq').value);
-  const a=galSortBy(S.gal.filter(g=>!gIsF(g)&&(!w||(w=='none'?!g.workId:g.workId==w))&&(!q||norm(g.title).includes(q))),'reg-desc');
+  const a=galSortBy(S.gal.filter(g=>!gIsF(g)&&(!w||(w=='none'?!wids(g).length:wids(g).includes(w)))&&(!q||norm(g.title).includes(q))),'reg-desc');
   b.innerHTML=a.map(g=>{
     let th='';
     if(g.type=='image'&&(g.imgs||[]).length)th=`<img data-p="${esc(g.imgs[0].t||g.imgs[0].p)}" alt="">`;
@@ -3405,9 +3405,21 @@ function gsub(id){
   return ids;
 }
 /* 作品で絞り込み中は、その作品に紐づくフォルダだけ(いまの場所は常に残す) */
+/* 作品への紐づけは複数OK: workIds:[作品id](先頭は workId にも入れる=今までのデータ・共有側もそのまま読める) */
+const wids=x=>x?(x.workIds&&x.workIds.length?x.workIds:x.workId?[x.workId]:[]):[];
+const wkSet=(x,ids)=>{ids=[...new Set(ids)].filter(Boolean);if(ids.length){x.workIds=ids;x.workId=ids[0]}else{delete x.workIds;delete x.workId}};
+/* 作品の複数選択(押して選ぶ/外す)。WKSEL[欄のid]=選んだ作品id、WKCB[欄のid]=変えたときに呼ぶ関数 */
+const WKSEL={},WKCB={};
+function wkChipsPaint(id){
+  const b=$('#'+id);if(!b)return;const a=WKSEL[id]||[];
+  b.innerHTML=S.works.length?S.works.map(w=>`<button type="button" class="btn chip${a.includes(w.id)?'':' sub'}" onclick="wkChipTap('${id}','${w.id}')"><i class="sw" style="background:${esc(w.color||'#9aa0a6')}"></i>${esc(w.title)}</button>`).join(''):'<span class="mut">作品がありません</span>';
+}
+function wkChipsInit(id,sel){WKSEL[id]=[...sel];wkChipsPaint(id)}
+function wkChipTap(id,w){const a=WKSEL[id]||(WKSEL[id]=[]),i=a.indexOf(w);i<0?a.push(w):a.splice(i,1);wkChipsPaint(id);if(WKCB[id])WKCB[id]()}
+const wkChipsVal=id=>[...(WKSEL[id]||[])];
 const galWkNow=()=>{const v=galWk();return v=='all'||v=='none'?null:v};
 /* 作品の絞り込みに合うか(all=全部 / none=作品なし / それ以外=その作品) */
-const galWkOk=(x,wk)=>{wk=wk||galWk();return wk=='all'||(wk=='none'?!x.workId:x.workId==wk)};
+const galWkOk=(x,wk)=>{wk=wk||galWk();if(wk=='all')return true;const a=wids(x);return wk=='none'?!a.length:a.includes(wk)};
 const gVis=(cur,ex)=>gFolders().filter(f=>!(ex&&ex.has(f.id))&&(galWkOk(f)||f.id==cur));
 /* 作品で絞り込み中に表示するフォルダ: その作品に紐づくフォルダ、またはその作品に紐づくもの(作品・フォルダ)を中に持つフォルダ(外側のフォルダもたどって残す) */
 function gWkF(wk){
@@ -3443,7 +3455,7 @@ function goGal(){const wid=S.workId;rootNav(()=>{S.workId=wid;S.tab='gal';S.nf=n
 function galPrune(){
   const cs=new Set(S.chars.map(c=>c.id)),ws=new Set(S.works.map(w=>w.id));let ch=0;
   S.gal.forEach(g=>{
-    if(g.workId&&!ws.has(g.workId)){g.workId=null;ch=1}
+    {const a=wids(g);if(a.length){const k=a.filter(i=>ws.has(i));if(k.length!=a.length){wkSet(g,k);ch=1}}}
     const k=(g.chars||[]).filter(i=>cs.has(i));
     if(k.length!=(g.chars||[]).length){g.chars=k;ch=1}
   });
@@ -3518,7 +3530,7 @@ const galHere=()=>S.gal.filter(g=>!gIsF(g)&&par(g)==(S.nf||null));
 /* フォルダの中(サブフォルダ含む)にある、作品の絞り込み・種類に合う作品の数 */
 const galSubN=(id,wk,ty)=>{const ids=gsub(id);return S.gal.filter(g=>!gIsF(g)&&ids.has(par(g))&&galWkOk(g,wk)&&(ty=='all'||g.type==ty)).length};
 /* ギャラリーの検索: タイトル・タグ・作品名・紐づけたキャラ(名前・ふりがな)。#を付けてもOK、空白区切りは全部含むものだけ */
-const GK=[g=>g.title,g=>(g.tags||[]).join(' '),g=>{const w=S.works.find(x=>x.id==g.workId);return w?w.title:''},g=>(g.chars||[]).map(i=>{const c=S.chars.find(x=>x.id==i);return c?c.name+' '+(c.ruby||''):''}).join(' ')];
+const GK=[g=>g.title,g=>(g.tags||[]).join(' '),g=>wids(g).map(i=>{const w=S.works.find(x=>x.id==i);return w?w.title:''}).join(' '),g=>(g.chars||[]).map(i=>{const c=S.chars.find(x=>x.id==i);return c?c.name+' '+(c.ruby||''):''}).join(' ')];
 const galQOk=q=>{const ts=norm(q).split(/\s+/).map(t=>t.replace(/^#/,'')).filter(Boolean);return g=>{const h=hay(g,GK);return ts.every(t=>h.includes(t))}};
 const tagParse=v=>[...new Set(String(v||'').split(/[\s　,、，]+/).map(t=>t.replace(/^[#＃]/,'')).filter(Boolean))];
 function galTags(){const m=new Map();S.gal.forEach(g=>(g.tags||[]).forEach(t=>m.set(t,(m.get(t)||0)+1)));return [...m.entries()].sort((a,b)=>b[1]-a[1]).map(e=>e[0])}
@@ -3561,9 +3573,10 @@ function galFolderDlg(id){
   <label>フォルダ名</label><input id="gfn" value="${esc(f?f.title:'')}">
   ${dateIn('gfc',f?cTime(f):Date.now())}
   ${fcolHTML('fcl',f&&f.color)}
-  <label>作品</label><select id="gfw"><option value="">作品なし</option>${S.works.map(w=>`<option value="${w.id}"${w.id==(f?f.workId:galWkNow())?' selected':''}>${esc(w.title)}</option>`).join('')}</select>
+  <label>作品(押して選ぶ / 外す・複数OK)</label><div id="gfws" class="tsg"></div>
   <label>場所</label>${gFolderSel('gfp',f?par(f):(S.nf||null),ex)}
   <div class="row">${id?`<button class="btn del" onclick="galDelFolder('${id}')">削除</button>`:''}<span class="sp"></span><button class="btn sub" onclick="$('#dlg').close()">閉じる</button><button class="btn" onclick="galSaveFolder('${id||''}')">保存</button></div>`,fcolCb);
+  wkChipsInit('gfws',f?wids(f):(galWkNow()?[galWkNow()]:[]));
 }
 /* フォルダの三点リーダー: 名前を変更(名前・作成日) / 移動(作品・場所) / 削除 */
 function galFolderMenu(id){
@@ -3589,23 +3602,24 @@ function galFolderRenameSave(id){
 function galFolderMove(id){
   const f=gFolder(id);if(!f)return;
   open(`<h3 style="margin:0">移動</h3><p class="mut" style="word-break:break-all">「${esc(f.title)}」の作品と場所を選びます。</p>
-  <label>作品</label><select id="gfw"><option value="">作品なし</option>${S.works.map(w=>`<option value="${w.id}"${w.id==f.workId?' selected':''}>${esc(w.title)}</option>`).join('')}</select>
+  <label>作品(押して選ぶ / 外す・複数OK)</label><div id="gfws" class="tsg"></div>
   <label>場所</label>${gFolderSel('gfp',par(f),gsub(id))}
   <div class="row"><span class="sp"></span><button class="btn sub" onclick="$('#dlg').close()">閉じる</button><button class="btn" onclick="galFolderMoveSave('${id}')">移動する</button></div>`);
+  wkChipsInit('gfws',wids(f));
 }
 function galFolderMoveSave(id){
   const f=gFolder(id);if(!f)return;
-  const p=$('#gfp').value||null,wid=$('#gfw').value||null;
+  const p=$('#gfp').value||null,ws=wkChipsVal('gfws');
   if((par(f)||null)!=p)f.o=gNextO();
   if(p)f.p=p;else delete f.p;
-  if(wid)f.workId=wid;else delete f.workId;
+  wkSet(f,ws);
   save('gallery.json');$('#dlg').close();render();
 }
 function galSaveFolder(id){
   const title=$('#gfn').value.trim();if(!title){$('#gfn').focus();return}
-  const p=$('#gfp').value||null,wid=$('#gfw').value||null;
-  if(id){const f=gFolder(id);if(f){f.title=title;fcolSet(f,'fcl');f.ts=dateTs('gfc',cTime(f));if(p)f.p=p;else delete f.p;if(wid)f.workId=wid;else delete f.workId}}
-  else{const f={id:uid('g'),type:'folder',title,ts:dateTs('gfc',Date.now()),o:gNextO()};fcolSet(f,'fcl');if(p)f.p=p;if(wid)f.workId=wid;S.gal.push(f)}
+  const p=$('#gfp').value||null,ws=wkChipsVal('gfws');
+  if(id){const f=gFolder(id);if(f){f.title=title;fcolSet(f,'fcl');f.ts=dateTs('gfc',cTime(f));if(p)f.p=p;else delete f.p;wkSet(f,ws)}}
+  else{const f={id:uid('g'),type:'folder',title,ts:dateTs('gfc',Date.now()),o:gNextO()};fcolSet(f,'fcl');if(p)f.p=p;wkSet(f,ws);S.gal.push(f)}
   save('gallery.json');$('#dlg').close();render();
 }
 function galDelFolder(id){
@@ -3633,7 +3647,7 @@ function galCard(g,cust){
   const c=`<div class="gc${wCls(g)}${/^#[0-9a-f]{6}$/i.test(g.color||'')?' cl':''}"${fcSt(g,1)}><div class="gh">${cust?galGrip:''}<div class="gm"><button class="gl" onclick="galRd('${g.id}')">${esc(g.title)}</button>${dCre(g)}</div><button class="ic" aria-label="メニュー" onclick="galMenu('${g.id}')">${ico(DOTS)}</button></div><button class="gth" aria-label="${esc(g.title)}を開く" onclick="galRd('${g.id}')">${t}</button>${galTagLine(g)}</div>`;
   return cust==null?c:`<div class="item" data-id="${g.id}" data-t="gi">${c}</div>`;
 }
-const galW=x=>S.works.find(w=>w.id==x.workId)||{title:'ギャラリー',color:'#9aa0a6'};
+const galW=x=>S.works.find(w=>w.id==wids(x)[0])||{title:'ギャラリー',color:'#9aa0a6'};
 function galRd(id){navTo(()=>{S.rd=id})}
 const tateOn=()=>{try{return localStorage.getItem('sm_tate')=='1'}catch(e){return false}};
 function toggleTate(){try{localStorage.setItem('sm_tate',tateOn()?'0':'1')}catch(e){}render()}
@@ -3787,11 +3801,11 @@ function galDoMove(id){
 }
 /* イラスト・動画も、小説と同じ「戻る・タイトル・✎・⋯」の画面で開く */
 function galShow(x){
-  const w=S.works.find(y=>y.id==x.workId),cs=(x.chars||[]).map(i=>S.chars.find(c=>c.id==i)).filter(Boolean);
+  const w=wids(x).map(i=>S.works.find(y=>y.id==i)).filter(Boolean),cs=(x.chars||[]).map(i=>S.chars.find(c=>c.id==i)).filter(Boolean);
   const body=x.type=='image'?`<div class="gimgs">${(x.imgs||[]).map(i=>`<img data-p="${esc(i.p)}" alt="" onclick="coverZoom(this)">`).join('')}</div>`:galVideoHtml(x.url);
   $('#app').innerHTML=`${workBar(galW(x))}
   <div class="bar"><button class="ic bk" aria-label="戻る" onclick="backRd()">${ico(P_BACK)}</button><span class="rt">${esc(x.title)}</span><button class="ic" aria-label="編集" onclick="galEdit('${x.id}')">${ico(P_PEN)}</button><button class="ic" aria-label="メニュー" onclick="galMenu('${x.id}')">${ico(DOTS)}</button></div>
-  ${dBoth(x)}<div class="mut" style="margin:0 0 10px">${GT[x.type]||''}${w?' ・ '+esc(w.title):''}${par(x)&&gFolder(par(x))?' ・ '+esc(gpath(par(x))):''}</div>${galTagChips(x)}${body}
+  ${dBoth(x)}<div class="mut" style="margin:0 0 10px">${GT[x.type]||''}${w.length?' ・ '+esc(w.map(v=>v.title).join('、')):''}${par(x)&&gFolder(par(x))?' ・ '+esc(gpath(par(x))):''}</div>${galTagChips(x)}${body}
   ${cs.length?`<div class="tsg" style="margin-top:12px">${cs.map(c=>`<button class="btn sub chip" onclick="galChar('${c.id}')">${esc(c.name)}</button>`).join('')}</div>`:''}`;
   hydrate($('#app'));
 }
@@ -3828,33 +3842,33 @@ function galBody(){
   ${a.length?`<div class="gg">${a.map(g=>galCard(g,cust)).join('')}</div>`:fl.length?'':`<div class="empty">${q?'見つかりませんでした':inWk.length?'条件に合うものがありません':S.nf?'このフォルダはまだ空です':galHere().length||S.gal.length?'条件に合うものがありません':'まだありません。<br>＋からイラスト・小説・動画を追加できます'}</div>`}`;
 }
 function galChar(id){openChar(id);const d=$('#dlg');if(d.open)d.close()}
-const galLinkHtml=cur=>`<label>作品</label><select id="gwk" onchange="galWorkPick(this.value)"><option value="">作品なし</option>${S.works.map(w=>`<option value="${w.id}"${w.id==cur.workId?' selected':''}>${esc(w.title)}</option>`).join('')}</select>
+const galLinkHtml=cur=>`<label>作品(押して選ぶ / 外す・複数OK)</label><div id="gwks" class="tsg"></div>
   <label>キャラ(押して選ぶ / 外す)</label><div id="gcs" class="tsg gcs"></div>`;
 /* 三点リーダー → 紐づけ(作品・キャラ) */
 function galLinkDlg(id){
   const g=S.gal.find(x=>x.id==id&&!gIsF(x));if(!g)return;
-  S.gd={id,d:{workId:g.workId||null,chars:[...(g.chars||[])]},added:[],removed:[],saved:true};
+  S.gd={id,d:{workIds:[...wids(g)],chars:[...(g.chars||[])]},added:[],removed:[],saved:true};
   open(`<h3 style="margin:0">紐づけ・タグ</h3><p class="mut" style="word-break:break-all">「${esc(g.title)}」</p>
   ${galLinkHtml(g)}
   ${galTagIn(g.tags)}
   <div class="row"><span class="sp"></span><button class="btn sub" onclick="$('#dlg').close()">閉じる</button><button class="btn" onclick="galLinkSave('${id}')">保存</button></div>`);
+  WKCB.gwks=galWorkPick;wkChipsInit('gwks',wids(g));
   galChips();
 }
 function galLinkSave(id){
   const g=S.gal.find(x=>x.id==id&&!gIsF(x)),d=S.gd;if(!g||!d)return;
-  const wid=$('#gwk').value||null;
-  const nc=d.d.chars.filter(i=>S.chars.some(c=>c.id==i&&(!wid||c.workId==wid)));
+  const ws=wkChipsVal('gwks');
+  const nc=d.d.chars.filter(i=>S.chars.some(c=>c.id==i&&(!ws.length||ws.includes(c.workId))));
   const tg=tagParse($('#gtg')?$('#gtg').value:'');
-  if((g.workId||null)!=wid||JSON.stringify(g.chars||[])!=JSON.stringify(nc)||JSON.stringify(g.tags||[])!=JSON.stringify(tg))g.up=Date.now();
+  if(JSON.stringify(wids(g))!=JSON.stringify([...new Set(ws)])||JSON.stringify(g.chars||[])!=JSON.stringify(nc)||JSON.stringify(g.tags||[])!=JSON.stringify(tg))g.up=Date.now();
   if(tg.length)g.tags=tg;else delete g.tags;
-  g.workId=wid;
+  wkSet(g,ws);
   g.chars=nc;
-  if(!g.workId)delete g.workId;
   save('gallery.json');$('#dlg').close();render();
 }
 function galEdit(id){
   const g=id&&S.gal.find(x=>x.id==id);
-  const cur=g?JSON.parse(JSON.stringify(g)):{type:galTy()=='all'?'image':galTy(),title:'',body:'',url:'',imgs:[],workId:galWkNow(),chars:[],p:S.nf||null};
+  const cur=g?JSON.parse(JSON.stringify(g)):{type:galTy()=='all'?'image':galTy(),title:'',body:'',url:'',imgs:[],workIds:galWkNow()?[galWkNow()]:[],chars:[],p:S.nf||null};
   cur.chars=cur.chars||[];cur.imgs=cur.imgs||[];
   S.gd={id:id||'',d:cur,added:[],removed:[],saved:false};
   open(`<h3 style="margin:0">${id?'情報を編集':'ギャラリーに追加'}</h3>
@@ -3873,6 +3887,7 @@ function galEdit(id){
   ${id?'':`<div id="g-link">${galLinkHtml(cur)}</div>`}
   ${galTagIn(cur.tags)}
   <div class="row">${id?`<button class="btn del" onclick="galDel('${id}')">削除</button>`:''}<span class="sp"></span><button class="btn sub" onclick="$('#dlg').close()">閉じる</button><button class="btn" onclick="galSave()">保存</button></div>`,fcolCb);
+  WKCB.gwks=galWorkPick;wkChipsInit('gwks',wids(cur));
   galType(cur.type);galChips();galImgPaint();
 }
 /* どの入力欄(textarea)でも、貼り付けた後は貼り付けた末尾(カーソル位置)が見えるところまで自動スクロールする */
@@ -3934,17 +3949,17 @@ function galType(v){
 }
 function galChips(){
   const b=$('#gcs');if(!b||!S.gd)return;
-  const wid=$('#gwk').value,sel=new Set(S.gd.d.chars);
-  b.innerHTML=S.chars.filter(c=>!wid||c.workId==wid).map(c=>`<button class="btn chip${sel.has(c.id)?'':' sub'}" data-id="${c.id}" onclick="galChip('${c.id}')"><i class="sw" style="background:${esc(c.color)}"></i>${esc(c.name)}</button>`).join('');
+  const ws=wkChipsVal('gwks'),sel=new Set(S.gd.d.chars);
+  b.innerHTML=S.chars.filter(c=>!ws.length||ws.includes(c.workId)).map(c=>`<button class="btn chip${sel.has(c.id)?'':' sub'}" data-id="${c.id}" onclick="galChip('${c.id}')"><i class="sw" style="background:${esc(c.color)}"></i>${esc(c.name)}</button>`).join('');
 }
 function galChip(id){
   const g=S.gd;if(!g)return;
   const a=g.d.chars,i=a.indexOf(id);i<0?a.push(id):a.splice(i,1);
   const b=document.querySelector(`#gcs [data-id="${id}"]`);if(b)b.classList.toggle('sub',i>=0);
 }
-function galWorkPick(v){
-  if(!S.gd)return;
-  S.gd.d.chars=S.gd.d.chars.filter(i=>!v||S.chars.some(c=>c.id==i&&c.workId==v));
+function galWorkPick(){
+  if(!S.gd)return;const ws=wkChipsVal('gwks');
+  S.gd.d.chars=S.gd.d.chars.filter(i=>!ws.length||S.chars.some(c=>c.id==i&&ws.includes(c.workId)));
   galChips();
 }
 function galImgPaint(){
@@ -3992,10 +4007,10 @@ function galSave(){
   if(d.type=='novel')d.body=$('#gbo').value;
   if(d.type=='video'){d.url=$('#gur').value.trim();if(!galVid(d.url)){status('動画のURLを入れてください(http〜)',1);$('#gur').focus();return}}
   if(d.type=='image'&&!d.imgs.length){status('画像を追加してください',1);return}
-  const gw=$('#gwk');if(gw)d.workId=gw.value||null;
+  if($('#gwks'))wkSet(d,wkChipsVal('gwks'));
   const fd=$('#gfd');if(fd)d.p=fd.value||null;
-  d.chars=d.chars.filter(i=>S.chars.some(c=>c.id==i&&(!d.workId||c.workId==d.workId)));
-  const out={id:g.id||uid('g'),type:d.type,title:d.title,workId:d.workId,chars:d.chars,ts:dateTs('gcd',d.ts||Date.now())};
+  d.chars=d.chars.filter(i=>S.chars.some(c=>c.id==i&&(!wids(d).length||wids(d).includes(c.workId))));
+  const out={id:g.id||uid('g'),type:d.type,title:d.title,chars:d.chars,ts:dateTs('gcd',d.ts||Date.now())};wkSet(out,wids(d));
   const tg=tagParse($('#gtg')?$('#gtg').value:(d.tags||[]).join(' '));if(tg.length)out.tags=tg;
   fcolSet(out,'gcl');
   if(d.p&&gFolder(d.p))out.p=d.p;
