@@ -1384,7 +1384,9 @@ function navTo(fn){
 }
 function goBack(fb){if(hi()>0)history.back();else{fb();render()}}
 function applyState(s){
-  S.workId=s.w;S.tab=s.t||'chars';S.nf=s.f;S.rd=s.r;S.ed=s.e?s.r:null;S.q='';
+  /* ギャラリーの一覧どうし(フォルダを出入りするとき)は、検索語を残す */
+  const kq=s.t=='gal'&&!s.r&&S.tab=='gal'&&!S.rd?S.q:'';
+  S.workId=s.w;S.tab=s.t||'chars';S.nf=s.f;S.rd=s.r;S.ed=s.e?s.r:null;S.q=kq;
   if(S.workId&&!S.works.some(x=>x.id==S.workId))S.workId=S.nf=S.rd=S.ed=null;
 }
 addEventListener('popstate',e=>{
@@ -3528,7 +3530,7 @@ function galPick(){
 /* いま開いているフォルダ(S.nf)直下の作品だけ。フォルダ自体は含めない */
 const galHere=()=>S.gal.filter(g=>!gIsF(g)&&par(g)==(S.nf||null));
 /* フォルダの中(サブフォルダ含む)にある、作品の絞り込み・種類に合う作品の数 */
-const galSubN=(id,wk,ty,qm)=>{const ids=gsub(id);return S.gal.filter(g=>!gIsF(g)&&ids.has(par(g))&&galWkOk(g,wk)&&(ty=='all'||g.type==ty)&&(!qm||qm(g))).length};
+const galSubN=(id,wk,ty,qm,ch)=>{const ids=gsub(id);return S.gal.filter(g=>!gIsF(g)&&ids.has(par(g))&&galWkOk(g,wk)&&(ty=='all'||g.type==ty)&&(!qm||qm(g))&&(!ch||(g.chars||[]).includes(ch))).length};
 /* ギャラリーの検索: タイトル・タグ・作品名・紐づけたキャラ(名前・ふりがな)。#を付けてもOK、空白区切りは全部含むものだけ */
 const GK=[g=>g.title,g=>(g.tags||[]).join(' '),g=>wids(g).map(i=>{const w=S.works.find(x=>x.id==i);return w?w.title:''}).join(' '),g=>(g.chars||[]).map(i=>{const c=S.chars.find(x=>x.id==i);return c?c.name+' '+(c.ruby||''):''}).join(' ')];
 const galQOk=q=>{const ts=norm(q).split(/\s+/).map(t=>t.replace(/^#/,'')).filter(Boolean);return g=>{const h=hay(g,GK);return ts.every(t=>h.includes(t))}};
@@ -3569,7 +3571,7 @@ const galGrip=`<span class="grip" role="button" aria-label="ドラッグで並�
 function galFolderRow(x,cust){
   const wk=galWk();
   /* 作品で絞り込み中は、中(サブフォルダ含む)にある、その作品に合う作品の数を出す */
-  const q=S.q.trim(),n=galSubN(x.id,wk,galTy(),q?galQM(q):null);
+  const q=S.q.trim(),n=galSubN(x.id,wk,galTy(),q?galQM(q):null,S.gch);
   return `<div class="item" data-id="${x.id}" data-t="gf">${cust?galGrip:''}<div class="folder wide${wCls(x)}"${fcSt(x,1)}><button class="fo" onclick="galOpenF('${x.id}')"><b>${esc(x.title)}</b><span class="mut">${n} 件</span>${dCre(x)}</button><button class="ic" aria-label="フォルダのメニュー" onclick="galFolderMenu('${x.id}')">${ico(DOTS)}</button></div></div>`;
 }
 /* ギャラリーのフォルダを開く: 検索中は検索語を残す */
@@ -3832,14 +3834,15 @@ function galBody(){
   const wk=galWk(),ty=galTy(),so=galSo(),q=S.q.trim(),qm=q?galQM(q):null;
   const base=galHere().filter(g=>!qm||qm(g));
   const inWk=base.filter(g=>galWkOk(g,wk));
-  const cids=new Set(inWk.flatMap(g=>g.chars||[])),copts=S.chars.filter(c=>cids.has(c.id));
-  if(S.gch&&!cids.has(S.gch))S.gch=null;
   /* 件数は、いまの場所のフォルダの中身(サブフォルダ含む)も含めた総数。検索中は検索結果の数 */
   const scope0=S.nf?(ids=>S.gal.filter(g=>!gIsF(g)&&ids.has(par(g))))(gsub(S.nf)):S.gal.filter(g=>!gIsF(g)),scope=qm?scope0.filter(qm):scope0;
   const scWk=scope.filter(g=>galWkOk(g,wk));
-  const cnt=k=>scWk.filter(g=>k=='all'||g.type==k).length,a=galItems(),cust=so=='custom'&&!q;
+  /* キャラの選択肢: すべて/イラスト/小説/動画のどの表示でも、いまの場所(サブフォルダの中も含む)の作品に紐づくキャラ */
+  const cids=new Set(scWk.filter(g=>ty=='all'||g.type==ty).flatMap(g=>g.chars||[])),copts=S.chars.filter(c=>cids.has(c.id));
+  if(S.gch&&!cids.has(S.gch))S.gch=null;
+  const cnt=k=>scWk.filter(g=>(!S.gch||(g.chars||[]).includes(S.gch))&&(k=='all'||g.type==k)).length,a=galItems(),cust=so=='custom'&&!q;
   const wf=wk=='all'?null:gWkF(wk);
-  const tyOk=x=>(ty=='all'||galSubN(x.id,wk,ty,qm)>0)&&(!qm||galSubN(x.id,wk,'all',qm)>0||(ty=='all'&&qm.f(x))); /* 種類で絞り込み中は、その種類の作品が中にないフォルダは出さない */
+  const tyOk=x=>(ty=='all'||galSubN(x.id,wk,ty,qm,S.gch)>0)&&(!S.gch||galSubN(x.id,wk,ty,qm,S.gch)>0)&&(!qm||galSubN(x.id,wk,'all',qm,S.gch)>0||(ty=='all'&&!S.gch&&qm.f(x))); /* 種類で絞り込み中は、その種類の作品が中にないフォルダは出さない */
   const fl=galSortBy(S.gal.filter(x=>gIsF(x)&&par(x)==(S.nf||null)&&(!wf||wf.has(x.id))&&tyOk(x)),so);
   const pk=(S.nf||q)?[]:galPick();
   return `${pk.length?`<div class="gpk">本日のピックアップ</div><div class="gg" style="margin-bottom:16px">${pk.map(g=>galCard(g)).join('')}</div>`:''}<div class="csel"><select aria-label="作品" onchange="setGalW(this.value)"><option value="all"${wk=='all'?' selected':''}>全ての作品</option><option value="none"${wk=='none'?' selected':''}>作品なし</option>${S.works.map(w=>`<option value="${w.id}"${w.id==wk?' selected':''}>${esc(w.title)}</option>`).join('')}</select></div>
